@@ -421,7 +421,6 @@ main {
 
 .item-thumb-box:hover img { transform: scale(1.03); }
 
-/* Overlaid Red Refund Badge on Thumbnail */
 .image-refund-badge {
   position: absolute;
   top: 10px;
@@ -517,7 +516,6 @@ button.action:hover { background: rgba(255, 255, 255, 0.15); }
 
 .buy:hover { background: var(--green-hover) !important; }
 
-/* Refund Split-Style Button: Dynamic green default, switches to red when refunded */
 .refund-split-btn {
   display: inline-flex;
   align-items: center;
@@ -638,7 +636,6 @@ button.action:hover { background: rgba(255, 255, 255, 0.15); }
   font-weight: 800;
 }
 
-/* Lightbox styles with zoom / pan viewport */
 .lightbox-box {
   background: rgba(15, 23, 42, 0.4);
   border: 1px solid var(--border-color);
@@ -1035,7 +1032,6 @@ body.guest .quick-note-box:hover::after {
 .tab-view { display: none; }
 .tab-view.active { display: block; }
 
-/* Styling for the auto-updating dropdown list */
 .bought-list-dropdown {
   background: var(--card-bg);
   border: 1px solid var(--border-color);
@@ -1263,7 +1259,6 @@ body.guest .admin-only { display: none !important; }
       </div>
     </div>
 
-    <!-- Summary Stats Layout including Red Refund & Net stats -->
     <div class="summary">
       <div class="stat"><span>Total Items</span><b id="count">0</b></div>
       <div class="stat"><span>Items Bought</span><b id="boughtCount">0</b></div>
@@ -1283,7 +1278,6 @@ body.guest .admin-only { display: none !important; }
       <h2>Bought</h2>
       <div id="boughtGrid" class="grid"></div>
       
-      <!-- Auto-updating plain text dropdown list of bought items -->
       <details class="bought-list-dropdown">
         <summary>📋 View Bought Items List (<span id="boughtDropdownCount">0</span>)</summary>
         <div class="bought-list-content">
@@ -1434,6 +1428,7 @@ let notes = [
 ];
 
 const refKey = "mediaWallRefImage_v1";
+const refFullKey = "mediaWallRefImageFull_v1";
 const localBackupKey = "mediaWallFullBackup_v1";
 
 function buildBackupPayload() {
@@ -1442,6 +1437,7 @@ function buildBackupPayload() {
     tutorials: tutorials,
     notes: notes,
     referenceImage: localStorage.getItem(refKey) || "",
+    referenceImageFull: localStorage.getItem(refFullKey) || "",
     savedAt: new Date().toISOString()
   };
 }
@@ -1463,6 +1459,7 @@ function loadLocalBackup() {
     if (Array.isArray(parsed.tutorials)) tutorials = parsed.tutorials;
     if (Array.isArray(parsed.notes)) notes = parsed.notes;
     if (parsed.referenceImage) localStorage.setItem(refKey, parsed.referenceImage);
+    if (parsed.referenceImageFull) localStorage.setItem(refFullKey, parsed.referenceImageFull);
     return true;
   } catch (e) {
     console.error("Local backup load error:", e);
@@ -1504,6 +1501,7 @@ async function loadFromCloud() {
       if (Array.isArray(data.payload.tutorials)) tutorials = data.payload.tutorials;
       if (Array.isArray(data.payload.notes)) notes = data.payload.notes;
       if (data.payload.referenceImage) localStorage.setItem(refKey, data.payload.referenceImage);
+      if (data.payload.referenceImageFull) localStorage.setItem(refFullKey, data.payload.referenceImageFull);
       saveLocalBackup();
       setSyncIndicator("cloud", "☁️ Cloud Synced");
     } else if (hasLocal) {
@@ -1550,6 +1548,7 @@ function importData(e) {
       if (backup.tutorials) tutorials = backup.tutorials;
       if (backup.notes) notes = backup.notes;
       if (backup.referenceImage) localStorage.setItem(refKey, backup.referenceImage);
+      if (backup.referenceImageFull) localStorage.setItem(refFullKey, backup.referenceImageFull);
       save();
       render();
       initRefImage();
@@ -1570,7 +1569,8 @@ let lbStartX = 0;
 let lbStartY = 0;
 
 function openRefLightbox() {
-  const imgSrc = document.getElementById("referenceImgDisplay").src;
+  const fullSrc = localStorage.getItem(refFullKey);
+  const imgSrc = fullSrc || document.getElementById("referenceImgDisplay").src;
   if (!imgSrc) return;
   
   document.getElementById("refLightboxImg").src = imgSrc;
@@ -1591,7 +1591,6 @@ function updateLightboxTransform() {
   wrap.style.transform = `translate(${lbPanX}px, ${lbPanY}px) scale(${lbZoom})`;
 }
 
-// Lightbox Wheel Zoom
 const lightboxBox = document.getElementById("lightboxBox");
 lightboxBox.addEventListener("wheel", (e) => {
   e.preventDefault();
@@ -1776,17 +1775,46 @@ function triggerRefUpload(){
 function uploadRefImage(e){
   if (!currentUser) return;
   const file = e.target.files[0];
-  if(file){
-    const reader = new FileReader();
-    reader.onload = function(evt){
-      openCropper(evt.target.result, (croppedBase64) => {
-        document.getElementById("referenceImgDisplay").src = croppedBase64;
-        localStorage.setItem(refKey, croppedBase64);
-        save();
-      });
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(evt) {
+    const rawDataUrl = evt.target.result;
+    const fullImg = new Image();
+    fullImg.onload = function() {
+      const maxDim = 2000;
+      let w = fullImg.width;
+      let h = fullImg.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      const hiResCanvas = document.createElement("canvas");
+      hiResCanvas.width = w;
+      hiResCanvas.height = h;
+      const hiResCtx = hiResCanvas.getContext("2d");
+      hiResCtx.drawImage(fullImg, 0, 0, w, h);
+      try {
+        localStorage.setItem(refFullKey, hiResCanvas.toDataURL("image/jpeg", 0.92));
+      } catch (err) {
+        console.warn("Full reference image exceeded localStorage quota:", err);
+        localStorage.removeItem(refFullKey);
+      }
     };
-    reader.readAsDataURL(file);
-  }
+    fullImg.src = rawDataUrl;
+
+    openCropper(rawDataUrl, (croppedBase64) => {
+      document.getElementById("referenceImgDisplay").src = croppedBase64;
+      localStorage.setItem(refKey, croppedBase64);
+      save();
+    });
+  };
+  reader.readAsDataURL(file);
 }
 
 let editingIndex = null;
@@ -2087,7 +2115,6 @@ function render() {
   document.getElementById("grand").textContent = money(grand);
   document.getElementById("progress").textContent = `${bought.length}/${items.length} bought`;
 
-  // Render Need Grid
   const needGrid = document.getElementById("needGrid");
   needGrid.innerHTML = "";
   need.forEach((item) => {
@@ -2165,7 +2192,6 @@ function render() {
     needGrid.appendChild(addCardNeed);
   }
 
-  // Render Bought Grid
   const boughtGrid = document.getElementById("boughtGrid");
   boughtGrid.innerHTML = "";
   bought.forEach((item) => {
@@ -2245,7 +2271,6 @@ function render() {
     boughtGrid.appendChild(div);
   });
 
-  // Render auto-updating plain text dropdown list of bought items
   const boughtPlainTextList = document.getElementById("boughtPlainTextList");
   boughtPlainTextList.innerHTML = "";
   document.getElementById("boughtDropdownCount").textContent = bought.length;
@@ -2256,7 +2281,6 @@ function render() {
     boughtPlainTextList.appendChild(li);
   });
 
-  // Render Tutorials Grid
   const tutGrid = document.getElementById("tutorialsGrid");
   tutGrid.innerHTML = "";
   tutorials.forEach((t, index) => {
@@ -2289,7 +2313,6 @@ function render() {
     tutGrid.appendChild(addCardTut);
   }
 
-  // Render Notes Stream
   const notesStream = document.getElementById("notesStream");
   notesStream.innerHTML = "";
   notes.forEach((n, index) => {
