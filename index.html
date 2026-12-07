@@ -82,6 +82,23 @@ h1 {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+#syncStatus {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  color: #34d399;
+  padding: 5px 11px;
+  border-radius: 16px;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+#syncStatus.local-only {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
 }
 
 #progress {
@@ -1081,9 +1098,10 @@ body.guest .admin-only { display: none !important; }
   <div class="top">
     <div>
       <h1>✨ Media Wall Tracker</h1>
-      <div class="sub">Tools, materials, notes & design reference (Cloud Synced)</div>
+      <div class="sub">Tools, materials, notes & design reference (Cloud + Local Backup)</div>
     </div>
     <div class="header-right">
+      <div id="syncStatus">☁️ Cloud Synced</div>
       <div id="progress"></div>
       <button id="authBtn" class="auth-btn" onclick="handleAuthClick()">🔒 Admin Login</button>
     </div>
@@ -1319,6 +1337,17 @@ const ROW_ID = 1;
 
 let currentUser = null;
 
+function setSyncIndicator(mode, label) {
+  const el = document.getElementById("syncStatus");
+  if (!el) return;
+  el.textContent = label;
+  if (mode === "local") {
+    el.classList.add("local-only");
+  } else {
+    el.classList.remove("local-only");
+  }
+}
+
 function handleQuickNoteGuestClick() {
   if (!currentUser) {
     document.getElementById("authModal").classList.add("open");
@@ -1404,20 +1433,57 @@ let notes = [
   {title:"Socket Placement", category:"electrical", content:"Position 4-gang or 6-gang extension lead inside lower fireplace cavity behind access panel."}
 ];
 
-const refKey="mediaWallRefImage_v1";
+const refKey = "mediaWallRefImage_v1";
+const localBackupKey = "mediaWallFullBackup_v1";
+
+function buildBackupPayload() {
+  return {
+    items: items,
+    tutorials: tutorials,
+    notes: notes,
+    referenceImage: localStorage.getItem(refKey) || "",
+    savedAt: new Date().toISOString()
+  };
+}
+
+function saveLocalBackup() {
+  try {
+    localStorage.setItem(localBackupKey, JSON.stringify(buildBackupPayload()));
+  } catch (e) {
+    console.error("Local backup save error:", e);
+  }
+}
+
+function loadLocalBackup() {
+  try {
+    const raw = localStorage.getItem(localBackupKey);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed.items)) items = parsed.items;
+    if (Array.isArray(parsed.tutorials)) tutorials = parsed.tutorials;
+    if (Array.isArray(parsed.notes)) notes = parsed.notes;
+    if (parsed.referenceImage) localStorage.setItem(refKey, parsed.referenceImage);
+    return true;
+  } catch (e) {
+    console.error("Local backup load error:", e);
+    return false;
+  }
+}
 
 async function save() {
-  if (!currentUser) return;
+  saveLocalBackup();
+  if (!currentUser) {
+    setSyncIndicator("local", "💾 Saved Locally");
+    return;
+  }
   try {
-    const backup = {
-      items: items,
-      tutorials: tutorials,
-      notes: notes,
-      referenceImage: localStorage.getItem(refKey) || ""
-    };
-    await supabaseClient.from('app_data').upsert({ id: ROW_ID, payload: backup });
+    const backup = buildBackupPayload();
+    const { error } = await supabaseClient.from('app_data').upsert({ id: ROW_ID, payload: backup });
+    if (error) throw error;
+    setSyncIndicator("cloud", "☁️ Cloud + Local Saved");
   } catch(e) {
     console.error("Cloud save error:", e);
+    setSyncIndicator("local", "💾 Local Backup Only");
   }
 }
 
@@ -1425,6 +1491,7 @@ function saveTut() { save(); }
 function saveNotes() { save(); }
 
 async function loadFromCloud() {
+  const hasLocal = loadLocalBackup();
   try {
     const { data, error } = await supabaseClient
       .from('app_data')
@@ -1432,14 +1499,21 @@ async function loadFromCloud() {
       .eq('id', ROW_ID)
       .single();
     
-    if (data && data.payload) {
-      if (data.payload.items) items = data.payload.items;
-      if (data.payload.tutorials) tutorials = data.payload.tutorials;
-      if (data.payload.notes) notes = data.payload.notes;
+    if (!error && data && data.payload) {
+      if (Array.isArray(data.payload.items)) items = data.payload.items;
+      if (Array.isArray(data.payload.tutorials)) tutorials = data.payload.tutorials;
+      if (Array.isArray(data.payload.notes)) notes = data.payload.notes;
       if (data.payload.referenceImage) localStorage.setItem(refKey, data.payload.referenceImage);
+      saveLocalBackup();
+      setSyncIndicator("cloud", "☁️ Cloud Synced");
+    } else if (hasLocal) {
+      setSyncIndicator("local", "💾 Loaded Local Backup");
+    } else {
+      setSyncIndicator("local", "💾 Starter + Local Ready");
     }
   } catch(e) {
     console.error("Cloud load error:", e);
+    setSyncIndicator("local", hasLocal ? "💾 Loaded Local Backup" : "💾 Local Ready");
   }
   render();
   initRefImage();
@@ -1449,16 +1523,11 @@ function money(n){return "£"+n.toFixed(2).replace(".00","")}
 
 function exportData() {
   if (!currentUser) return;
-  const backup = {
-    items: items,
-    tutorials: tutorials,
-    notes: notes,
-    referenceImage: localStorage.getItem(refKey) || ""
-  };
+  const backup = buildBackupPayload();
   const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(backup));
   const downloadAnchor = document.createElement('a');
   downloadAnchor.setAttribute("href", dataStr);
-  downloadAnchor.setAttribute("download", "media-wall-backup.json");
+  downloadAnchor.setAttribute("download", `media-wall-backup-${new Date().toISOString().slice(0,10)}.json`);
   document.body.appendChild(downloadAnchor);
   downloadAnchor.click();
   downloadAnchor.remove();
@@ -1483,7 +1552,8 @@ function importData(e) {
       if (backup.referenceImage) localStorage.setItem(refKey, backup.referenceImage);
       save();
       render();
-      alert("Backup imported & synced successfully!");
+      initRefImage();
+      alert("Backup imported & saved locally + to cloud!");
     } catch (err) {
       alert("Error reading file. Make sure it's a valid backup JSON.");
     }
@@ -1781,28 +1851,26 @@ function toggleBuy(index) {
   if (!currentUser) return;
   items[index].bought = !items[index].bought;
   if (!items[index].bought) {
-    items[index].refundedAmount = 0; // reset refund if unbought
+    items[index].refundedAmount = 0;
   }
   save();
   render();
 }
 
-// Full Refund Action (Instant)
 function toggleInstantRefund(index) {
   if (!currentUser) return;
   const item = items[index];
   const maxTotal = (item.price || 0) * (item.qty || 1);
   
   if (item.refundedAmount && item.refundedAmount > 0) {
-    item.refundedAmount = 0; // Toggle off
+    item.refundedAmount = 0;
   } else {
-    item.refundedAmount = maxTotal; // Full refund
+    item.refundedAmount = maxTotal;
   }
   save();
   render();
 }
 
-// Refund Modal State & Handlers
 let refundingIndex = null;
 function openRefundModal(index) {
   if (!currentUser) return;
@@ -1997,7 +2065,6 @@ let draggedIndex = null;
 function render() {
   const need = items.filter(x => !x.bought);
   
-  // Sort bought items: non-refunded items first, refunded items automatically dropped to the bottom
   const bought = items.filter(x => x.bought).sort((a, b) => {
     const aRef = (a.refundedAmount || 0) > 0 ? 1 : 0;
     const bRef = (b.refundedAmount || 0) > 0 ? 1 : 0;
@@ -2098,7 +2165,7 @@ function render() {
     needGrid.appendChild(addCardNeed);
   }
 
-  // Render Bought Grid with Auto-Sorting & Green-to-Red Refund Buttons
+  // Render Bought Grid
   const boughtGrid = document.getElementById("boughtGrid");
   boughtGrid.innerHTML = "";
   bought.forEach((item) => {
